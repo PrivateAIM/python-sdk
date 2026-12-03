@@ -244,7 +244,8 @@ class FlameAPI:
             response_json = {
                 "status": self._status(),
                 "token_remaining_time": extract_remaining_time_from_token(
-                    self.analysis_token, self.flame_logger
+                    self.analysis_token, 
+                    self.flame_logger
                 ),
             }
             self.flame_logger.new_log(
