@@ -1,4 +1,3 @@
-import ast
 from io import StringIO
 
 import pytest
@@ -532,9 +531,8 @@ class TestFhirToCsvQuestionnaire:
 
 
 class TestFhirIntegration:
-    def test_observation_json(self, logger):
-        with open("tests/unit_test/stream_observation.json", "r") as f:
-            fhir_data = ast.literal_eval(f.read())
+    def test_observation_json(self, logger, stream_observation_data):
+        fhir_data = stream_observation_data
         result = fhir_to_csv(
             fhir_data,
             col_key_seq="resource.subject.reference",
@@ -550,9 +548,8 @@ class TestFhirIntegration:
         lines = content.split("\n")
         assert len(lines) > 1  # at least header + one data row
 
-    def test_questionnaire_json(self, logger):
-        with open("tests/unit_test/stream_ques.json", "r") as f:
-            fhir_data = ast.literal_eval(f.read())
+    def test_questionnaire_json(self, logger, stream_questionnaire_data):
+        fhir_data = stream_questionnaire_data
         result = fhir_to_csv(
             fhir_data,
             col_key_seq="resource.item.linkId",
@@ -566,9 +563,8 @@ class TestFhirIntegration:
         lines = content.split("\n")
         assert len(lines) > 1
 
-    def test_observation_json_dict_output(self, logger):
-        with open("tests/unit_test/stream_observation.json", "r") as f:
-            fhir_data = ast.literal_eval(f.read())
+    def test_observation_json_dict_output(self, logger, stream_observation_data):
+        fhir_data = stream_observation_data
         result = fhir_to_csv(
             fhir_data,
             col_key_seq="resource.subject.reference",
