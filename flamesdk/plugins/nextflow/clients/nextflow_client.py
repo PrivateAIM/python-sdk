@@ -51,7 +51,6 @@ class NextFlowClient(Client):
         body = {
             "analysis_id": self.config.analysis_id,
             "project_id": self.config.project_id,
-            "analysis_token": self.config.analysis_token,
             "pipeline_name": pipeline_name,
             "run_args": run_args,
             "inputs": inputs,
