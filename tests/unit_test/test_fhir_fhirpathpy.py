@@ -1,4 +1,3 @@
-import ast
 from io import StringIO
 
 import pytest
@@ -566,11 +565,10 @@ class TestComparisonQuestionnaire:
 class TestComparisonPerformance:
     """Benchmark old vs new implementation on the full JSON fixture files."""
 
-    def test_observation_speed(self, logger):
+    def test_observation_speed(self, logger, stream_observation_data):
         import time
 
-        with open("tests/unit_test/stream_observation.json", "r") as f:
-            fhir_data = ast.literal_eval(f.read())
+        fhir_data = stream_observation_data
 
         iterations = 5
 
@@ -630,11 +628,10 @@ class TestComparisonPerformance:
         )
         print(f"    Old: {old_time:.4f}s | New: {new_time:.4f}s | Ratio: {ratio:.2f}x")
 
-    def test_questionnaire_speed(self, logger):
+    def test_questionnaire_speed(self, logger, stream_questionnaire_data):
         import time
 
-        with open("tests/unit_test/stream_ques.json", "r") as f:
-            fhir_data = ast.literal_eval(f.read())
+        fhir_data = stream_questionnaire_data
 
         iterations = 5
 
@@ -692,9 +689,8 @@ class TestComparisonPerformance:
 class TestComparisonIntegration:
     """Compare old and new implementations on the full JSON fixture files."""
 
-    def test_observation_json_same_output(self, logger):
-        with open("tests/unit_test/stream_observation.json", "r") as f:
-            fhir_data = ast.literal_eval(f.read())
+    def test_observation_json_same_output(self, logger, stream_observation_data):
+        fhir_data = stream_observation_data
 
         old = fhir_to_csv_old(
             fhir_data,
@@ -727,9 +723,8 @@ class TestComparisonIntegration:
                     float(old[col][row]) == float(new[col][row])
                 ), f"Value mismatch at [{col}][{row}]: old={old[col][row]} new={new[col][row]}"
 
-    def test_questionnaire_json_same_output(self, logger):
-        with open("tests/unit_test/stream_ques.json", "r") as f:
-            fhir_data = ast.literal_eval(f.read())
+    def test_questionnaire_json_same_output(self, logger, stream_questionnaire_data):
+        fhir_data = stream_questionnaire_data
 
         old = fhir_to_csv_old(
             fhir_data,

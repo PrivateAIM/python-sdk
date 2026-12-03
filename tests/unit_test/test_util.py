@@ -1,7 +1,6 @@
 from flamesdk.resources.utils.fhir import fhir_to_csv
 from flamesdk.resources.utils.utils import extract_remaining_time_from_token
 from flamesdk.resources.utils.logging import FlameLogger
-import ast
 import time
 
 def test_extract_remaining_time_from_token():
@@ -13,19 +12,14 @@ def test_extract_remaining_time_from_token():
 
 def test_flame_log():
     flame_logger = FlameLogger()
-    with open('tests/unit_test/stream.tar', 'rb') as file:
-        file_content = file.read()
+    file_content = bytes([0x62, 0x69, 0x6e, 0x00, 0x01, 0xff])
     flame_logger.new_log(file_content)
     flame_logger.new_log("file_content", append=True)
 
 
-def test_multi_param_observation():
+def test_multi_param_observation(stream_observation_data):
     flame_logger = FlameLogger()
-    filename = "tests/unit_test/stream_observation.json"
-    with open(filename, "r") as f:
-        content = f.read()
-        fhir_data = ast.literal_eval(content)
-    output = fhir_to_csv(fhir_data,
+    output = fhir_to_csv(stream_observation_data,
                         col_key_seq="resource.subject.reference",
                         row_key_seq="resource.component.valueCodeableConcept.coding.code",
                         value_key_seq="resource.component.valueQuantity.value",
@@ -35,13 +29,9 @@ def test_multi_param_observation():
     assert output is not None
 
 
-def test_multi_param_questionnaire():
+def test_multi_param_questionnaire(stream_questionnaire_data):
     flame_logger = FlameLogger()
-    filename = "tests/unit_test/stream_ques.json"
-    with open(filename, "r") as f:
-        content = f.read()
-        fhir_data = ast.literal_eval(content)
-    output = fhir_to_csv(fhir_data,
+    output = fhir_to_csv(stream_questionnaire_data,
                         col_key_seq="resource.item.linkId",
                         value_key_seq="resource.item.answer.value",
                         input_resource="QuestionnaireResponse",
