@@ -36,6 +36,7 @@ class FlameLogger:
         self.log_ph = ""
         self.progress = 0
         self.logger = _get_logger()
+        _install_uncaught_hooks(self)
 
     def add_po_api(self, po_api) -> None:
         """
@@ -190,7 +191,8 @@ class FlameLogger:
         does not resume at the call site - treat a call to this as terminal.
 
         A node already in a terminal state keeps the status it has, so a
-        shutdown in progress is not overwritten by a late failure.
+        shutdown in progress is not overwritten by a late failure. Such a late
+        error is not forwarded, but still written to the container's local log.
 
         :param message: the error reported to the analyst through the PO service
         :param hidden_error_msg: detail kept in the container's local log only,
@@ -202,11 +204,13 @@ class FlameLogger:
             AnalysisStatus.STOPPED.value,
             AnalysisStatus.FAILED.value,
         ]:
-            self.set_runstatus(AnalysisStatus.FAILED.value)
             self.new_log(message, log_type=LogTypeLiteral.ERROR.value)
+            self.set_runstatus(AnalysisStatus.FAILED.value)
+        else:
+            self.logger.error(message)
 
-            if hidden_error_msg is not None:
-                self.logger.error(hidden_error_msg)
+        if hidden_error_msg is not None:
+            self.logger.error(hidden_error_msg)
 
         time.sleep(seconds)
 
@@ -303,9 +307,7 @@ def _get_logger() -> logging.Logger:
         root.setLevel(logging.DEBUG)
 
     sys.excepthook = _log_uncaught
-    threading.excepthook = lambda a: _log_uncaught(
-        a.exc_type, a.exc_value, a.exc_traceback
-    )
+    threading.excepthook = _log_uncaught_in_thread
 
     logger = logging.getLogger(__name__)
     return logger
@@ -337,16 +339,53 @@ def _set_custom_log_level(level, level_name):
     setattr(logging, level_name.lower(), logToRoot)
 
 
-def _log_uncaught(exc_type, exc, tb):
+_UNCAUGHT_EXCEPTION_MSG = (
+    "Analysis failed due to an unhandled exception (stack trace see in node)"
+)
+
+
+def _install_uncaught_hooks(flame_logger: FlameLogger) -> None:
+    """Install exception hooks that also report crashes through ``flame_logger``.
+
+    The stack trace stays in the container's local log; only the generic
+    :data:`_UNCAUGHT_EXCEPTION_MSG` is forwarded to the PO service.
+
+    :param flame_logger: logger through which the generic error is forwarded
+    """
+    sys.excepthook = lambda exc_type, exc, tb: _log_uncaught(
+        exc_type, exc, tb, flame_logger
+    )
+    threading.excepthook = lambda a: _log_uncaught_in_thread(a, flame_logger)
+
+
+def _log_uncaught_in_thread(
+    args: threading.ExceptHookArgs, flame_logger: Optional[FlameLogger] = None
+) -> None:
+    """``threading.excepthook`` counterpart of :func:`_log_uncaught`.
+
+    ``SystemExit`` is ignored, matching the default thread hook.
+
+    :param args: the hook arguments supplied by :mod:`threading`
+    :param flame_logger: logger through which the generic error is forwarded
+    """
+    if issubclass(args.exc_type, SystemExit):
+        return
+    _log_uncaught(args.exc_type, args.exc_value, args.exc_traceback, flame_logger)
+
+
+def _log_uncaught(exc_type, exc, tb, flame_logger: Optional[FlameLogger] = None):
     """Route uncaught exceptions into the log instead of the bare stderr hook.
 
     Installed as ``sys.excepthook`` so that a crash in analysis code is captured
-    in the container's log. ``KeyboardInterrupt`` is handed back to the default
-    hook so that interactive interrupts still behave normally.
+    in the container's log. The stack trace is only ever written locally; if a
+    ``flame_logger`` is given, a fixed generic error is forwarded to the PO
+    service and the run status is set to failed. ``KeyboardInterrupt`` is handed
+    back to the default hook so that interactive interrupts still behave normally.
 
     :param exc_type: class of the uncaught exception
     :param exc: the exception instance
     :param tb: the traceback
+    :param flame_logger: logger through which the generic error is forwarded
     """
     if issubclass(exc_type, KeyboardInterrupt):
         sys.__excepthook__(exc_type, exc, tb)
@@ -354,3 +393,10 @@ def _log_uncaught(exc_type, exc, tb):
     logging.getLogger("uncaught").critical(
         "Unhandled exception", exc_info=(exc_type, exc, tb)
     )
+    if flame_logger is not None:
+        try:
+            flame_logger.raise_error(_UNCAUGHT_EXCEPTION_MSG)
+        except Exception as e:
+            logging.getLogger("uncaught").error(
+                f"Failed to forward unhandled exception: {repr(e)}"
+            )
