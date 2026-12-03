@@ -152,11 +152,19 @@ hub. `halt_submission=True` defers submission until the following log call, whic
 `"…success"` / `"…failed"` end up on one line.
 
 > **`log_type='error'` is terminal, and despite the name it raises nothing.** It routes to
-> `FlameLogger.raise_error`, which flips the analysis status to `failed`, submits the message, and
+> `FlameLogger.raise_error`, which submits the message, flips the analysis status to `failed`, and
 > then sleeps for 1000 seconds so the platform can collect the final logs and reap the container.
 > Control does not come back to your code and there is no exception to catch — treat a call to it
 > as the last line that runs. The same applies to the internal `raise_error` calls in the client
 > APIs, which is why a failed validation shows up as a stalled container rather than a traceback.
+> If the node is already `executed`, `stopped` or `failed`, the message is only written to the
+> local log.
+
+Unhandled exceptions in analysis code (main thread or other threads) are handled the same way:
+the stacktrace is written to the local log only, and the hub receives the generic message
+*"Analysis failed due to an unhandled exception (stack trace see in node)"*. Stacktraces are never
+submitted to the hub; anything passed as `msg` to `flame_log` is, so keep error details in
+`hidden_error_msg`.
 
 ### Progress
 
