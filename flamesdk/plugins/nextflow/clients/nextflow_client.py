@@ -11,7 +11,7 @@ class NFRunManifest(BaseModel):
     analysis_id: str
 
     end_status: str
-    result_urls: dict[str, str]
+    list_objects: list[dict[str, str]]
 
     started_at: str
     finished_at: str
@@ -51,13 +51,12 @@ class NextFlowClient(Client):
         body = {
             "analysis_id": self.config.analysis_id,
             "project_id": self.config.project_id,
+            "analysis_token": self.config.analysis_token,
             "pipeline_name": pipeline_name,
             "run_args": run_args,
-            "analysis_token": self.config.analysis_token,
             "inputs": inputs,
             "kong_apikey": self.config.data_source_token,
-            "kong_datastore": None,
-            "forward": None
+            "kong_datastore": None
         }
         try:
             responses = self.post("/run", data=body)
