@@ -79,9 +79,11 @@ Constructing `FlameCoreSDK()` performs the platform handshake in a fixed order:
 2. Wait until the local nginx sidecar (`nginx-<DEPLOYMENT_NAME>`) is reachable.
 3. Connect to MessageBroker → PO service → ResultService/Storage → DataAPI (the latter only when
    required, see `aggregator_requires_data`).
-4. Start the `FlameAPI` (FastAPI + uvicorn) on a background thread for incoming messages, health
+4. Connect the plugin services registered in `flamesdk/plugins/constants.py` that are enabled via
+   their environment variable (see [NextFlow plugin](#nextflow-plugin)).
+5. Start the `FlameAPI` (FastAPI + uvicorn) on a background thread for incoming messages, health
    checks, token refresh and partner status updates.
-5. If all clients and the API thread came up, the analysis status is flipped to `executing`.
+6. If all clients and the API thread came up, the analysis status is flipped to `executing`.
 
 Each connection is wrapped individually — a partial startup is allowed, failures are logged and the
 missing client is stored as `None`.
@@ -97,6 +99,7 @@ Read by `NodeConfig` and injected by the platform:
 | `AUTHUP_TOKEN` | bearer token for the sidecar services; takes precedence over the legacy `KEYCLOAK_TOKEN` |
 | `DATA_SOURCE_TOKEN` | token for the data sources |
 | `DEPLOYMENT_NAME` | used to derive the nginx sidecar host name |
+| `NF_PLUGIN` | enables the NextFlow plugin when set to `true`, `1`, `yes` or `on` (case-insensitive); read into `NodeConfig.nf_plugin` |
 
 For compatibility with older deployments, `KEYCLOAK_TOKEN` is used when `AUTHUP_TOKEN` is unset or
 empty. `NodeConfig.analysis_token` holds the selected token. Token attributes and parameter names
@@ -268,6 +271,39 @@ when the node is not connected to the DataAPI (check with `node_has_data()`).
 - `fhir_to_csv(fhir_data, col_key_seq, value_key_seq, input_resource, row_key_seq=None, row_id_filters=None, col_id_filters=None, row_col_name='', separator=',', output_type='file') -> Optional[Union[StringIO, dict]]`
   — pivots a FHIR bundle into CSV (`output_type='file'` returns a `StringIO`, `'dict'` a nested dict).
 
+## NextFlow plugin
+
+Runs Nextflow pipelines through the NextFlow Launcher sidecar (`http://nginx-<DEPLOYMENT_NAME>/nextflow`).
+The plugin is only connected when `NF_PLUGIN` is enabled. Only one run per node can be in progress at a time; all methods log a warning and do nothing when the
+plugin is not connected.
+
+```python
+flame.start_nf_run(
+    pipeline_name="nf-core/sarek",
+    run_args=["-r", "3.5.1", "-profile", "docker"],
+    s3_keys=[("sarek/samplesheet.csv", True)],
+    refs={"fasta": "s3://flame/references/sarek-test/genome.fasta"},
+)
+manifest = flame.await_nf_termination()
+```
+
+- `start_nf_run(pipeline_name, run_args, s3_keys=None, refs=None) -> None` — `s3_keys` are
+  `(s3_key, is_samplesheet)` pairs, `refs` are appended to `run_args` as `--<param> <location>`. Input
+  files are read from the project's S3 data source (the first data source if none is S3), so the node
+  needs the DataAPI.
+- `await_nf_termination() -> Optional[dict]` — blocks until the launcher posts the run manifest
+  (`run_id`, `analysis_id`, `end_status`, `list_objects`, `started_at`, `finished_at`) to `/nextflow`.
+- `start_nf_run_and_await_termination(pipeline_name, run_args, s3_keys=None, refs=None)` — both of the above.
+- `stop_nf_run(salvaged_paths=[]) -> None` — stops the current run; `salvaged_paths` are kept.
+- `retrieve_nf_run_results(data_urls) -> list[Any]` — fetches result files from local intermediate
+  data storage.
+
+A failed start or stop request is terminal, like `log_type='error'` (see [Logging](#logging)).
+
+New plugins are registered in `_PLUGINS` in `flamesdk/plugins/constants.py`; entries that break the
+naming rules documented there are dropped silently by `get_plugins()`. A plugin's client must provide
+`refresh_token(token)`, which `POST /token_refresh` calls on every connected plugin client.
+
 ## Analysis REST API
 
 The background `FlameAPI` thread exposes:
@@ -278,6 +314,7 @@ The background `FlameAPI` thread exposes:
 | `POST /webhook` | incoming messages from the Message Broker |
 | `POST /partner_status` | partner node status updates (see `status_sync`; ignored for the first 100 s) |
 | `POST /token_refresh` | refreshes the analysis token on all clients |
+| `POST /nextflow` | run manifest callback from the NextFlow Launcher (see [NextFlow plugin](#nextflow-plugin)) |
 
 ## Repository layout
 
@@ -297,6 +334,11 @@ flamesdk/
       logging.py                    # FlameLogger
       constants.py                  # AnalysisStatus, LogTypeLiteral
       fhir.py, utils.py
+  plugins/
+    constants.py                    # plugin registry (get_plugins)
+    nextflow/
+      nextflow_api.py               # NextFlowAPI
+      clients/nextflow_client.py    # NextFlowClient, NFRunManifest
 tests/
   unit_test/                        # pytest unit tests
   test_images/                      # end-to-end scripts run inside containers

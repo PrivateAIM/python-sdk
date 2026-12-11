@@ -181,18 +181,21 @@ class FlameCoreSDK:
         plugins = get_plugins()
         if plugins:
             for value in plugins.values():
-                if getattr(self.config, value["env"].lower(), False):
-                    self.flame_log(f"\tConnecting to {value['service_name']}...", end="", halt_submission=True)
-                    try:
-                        setattr(self, value["api"], value["api_class"](self.config, self._flame_logger))
-                        self.flame_log("success", append=True)
-                    except Exception as e:
-                        self.flame_log(
-                            "failed",
-                            log_type=LogTypeLiteral.CRITICAL.value,
-                            append=True,
-                            hidden_error_msg=repr(e),
-                        )
+                # only connect plugins enabled via their environment variable (e.g. NF_PLUGIN=true)
+                self.config.add_plugin_env(value["env"])
+                if not getattr(self.config, value["env"].lower()):
+                    continue
+                self.flame_log(f"\tConnecting to {value['service_name']}...", end="", halt_submission=True)
+                try:
+                    setattr(self, value["api"], value["api_class"](self.config, self._flame_logger))
+                    self.flame_log("success", append=True)
+                except Exception as e:
+                    self.flame_log(
+                        "failed",
+                        log_type=LogTypeLiteral.CRITICAL.value,
+                        append=True,
+                        hidden_error_msg=repr(e),
+                    )
 
 
         # Start the FlameAPI thread used for incoming messages and health checks
@@ -1082,22 +1085,54 @@ class FlameCoreSDK:
             self,
             pipeline_name: str,
             run_args: list[str],
-            s3_keys: list[str] = None,
-            refs: dict[str, str] = None
+            s3_keys: Optional[list[tuple[str, bool]]] = None,
+            refs: Optional[dict[str, str]] = None
     ) -> None:
+        """
+        Start a Nextflow run through the NextFlow plugin (only one run at a time). Input files are read from the
+        project's S3 data source (or its first data source if none is S3); requires the Data API.
+        :param pipeline_name: the pipeline to run, e.g. 'nf-core/sarek'
+        :param run_args: command line arguments passed on to Nextflow
+        :param s3_keys: input files as (s3_key, is_samplesheet) pairs
+        :param refs: reference data as {pipeline_param: location}, appended to run_args as '--pipeline_param location'
+        :return:
+        """
         plugins = get_plugins()
         if self._check_plugin_connection("nf"):
-            getattr(self, plugins["nf"]["api"]).start_nf_run(pipeline_name=pipeline_name,
+            data_sources = self.get_data_sources()
+            if data_sources is None:
+                self.flame_log("Data API is not available, cannot start NF run", log_type=LogTypeLiteral.WARNING.value)
+                return
+
+            datastore = ""
+            for data_source in data_sources:
+                if any(str(p).rstrip("/").endswith("/s3") for p in data_source.get("paths", [])):
+                    datastore = data_source["name"]
+                    break
+            if not datastore:
+                datastore = data_sources[0]["name"]
+
+            getattr(self, plugins["nf"]["api"]).start_nf_run(datastore=datastore,
+                                                             pipeline_name=pipeline_name,
                                                              run_args=run_args,
                                                              s3_keys=s3_keys,
                                                              refs=refs)
 
     def stop_nf_run(self, salvaged_paths: list[str] = []) -> None:
+        """
+        Stop the current Nextflow run of this node.
+        :param salvaged_paths: paths of the run's output the launcher should keep
+        :return:
+        """
         plugins = get_plugins()
         if self._check_plugin_connection("nf"):
             getattr(self, plugins["nf"]["api"]).stop_nf_run(salvaged_paths=salvaged_paths)
 
     def await_nf_termination(self) -> Optional[dict[str, str]]:
+        """
+        Block until the current Nextflow run has concluded.
+        :return: the run manifest posted by the launcher, or None if no run is in progress or the plugin is not connected
+        """
         plugins = get_plugins()
         if self._check_plugin_connection("nf"):
             return getattr(self, plugins["nf"]["api"]).await_termination()
@@ -1108,13 +1143,26 @@ class FlameCoreSDK:
             self,
             pipeline_name: str,
             run_args: list[str],
-            s3_keys: list[str] = None,
+            s3_keys: list[tuple[str, bool]] = None,
             refs: dict[str, str] = None
     ) -> Optional[dict[str, str]]:
+        """
+        Start a Nextflow run and block until it has concluded (see start_nf_run and await_nf_termination).
+        :param pipeline_name: the pipeline to run, e.g. 'nf-core/sarek'
+        :param run_args: command line arguments passed on to Nextflow
+        :param s3_keys: input files as (s3_key, is_samplesheet) pairs
+        :param refs: reference data as {pipeline_param: location}
+        :return: the run manifest posted by the launcher, or None
+        """
         self.start_nf_run(pipeline_name, run_args, s3_keys, refs)
         return self.await_nf_termination()
 
     def retrieve_nf_run_results(self, data_urls: list[str]) -> list[Any]:
+        """
+        Retrieve the result files of a concluded Nextflow run from local intermediate data storage.
+        :param data_urls: urls of the result files (only the part after the last '/' is used as storage id)
+        :return: the retrieved results, in the order of data_urls
+        """
         results = []
         for url in data_urls:
             # TODO: fix local data url as local intermediate data storage
@@ -1171,6 +1219,11 @@ class FlameCoreSDK:
         return self.config.finished
 
     def _check_plugin_connection(self, plugin_identifier: str) -> bool:
+        """
+        Check whether a plugin's API was connected at startup, logging a warning if not.
+        :param plugin_identifier: key of the plugin in get_plugins(), e.g. 'nf'
+        :return: True if the plugin's API is available
+        """
         plugins = get_plugins()
         if getattr(self, plugins[plugin_identifier]["api"], None) is None:
             self.flame_log(

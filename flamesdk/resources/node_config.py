@@ -2,7 +2,8 @@
 
 import os
 
-from flamesdk.plugins.constants import any_plugin, PLUGINS
+
+_TRUE_ENV_VALUES = ("true", "1", "yes", "on")
 
 
 class NodeConfig:
@@ -26,11 +27,6 @@ class NodeConfig:
         self.analysis_token = os.getenv("AUTHUP_TOKEN") or os.getenv("KEYCLOAK_TOKEN")
         self.data_source_token = os.getenv("DATA_SOURCE_TOKEN")
         self.nginx_name = f'nginx-{os.getenv("DEPLOYMENT_NAME")}'
-
-        # plugins enabled
-        if any_plugin():
-            for value in PLUGINS.values():
-                setattr(self, value["env"].lower(), os.getenv(value["env"], False))
 
         # tbd by MessageBroker
         self.node_role = None
@@ -59,3 +55,18 @@ class NodeConfig:
     def finish_analysis(self) -> None:
         """Mark the analysis as finished, so the node stops accepting work."""
         self.finished = True
+
+    def add_plugin_env(self, plugin_env: str) -> None:
+        """Read a plugin's enable flag from the environment into the config.
+
+        The flag is stored as a lower-case boolean attribute named after the
+        variable (e.g. ``NF_PLUGIN`` -> ``self.nf_plugin``). It is ``True`` only
+        for ``true``, ``1``, ``yes`` or ``on`` (case-insensitive), so an unset
+        variable or e.g. ``false`` disables the plugin. An attribute that
+        already exists is left untouched.
+
+        :param plugin_env: name of the plugin's environment variable
+        """
+        if not hasattr(self, plugin_env.lower()):
+            env_value = os.getenv(plugin_env, "")
+            setattr(self, plugin_env.lower(), env_value.strip().lower() in _TRUE_ENV_VALUES)

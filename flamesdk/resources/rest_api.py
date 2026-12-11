@@ -8,7 +8,7 @@ import uvicorn
 from httpx import Client
 from typing import Callable, Union, Optional, Literal
 
-from fastapi import FastAPI, APIRouter, Request, Depends
+from fastapi import FastAPI, APIRouter, Request
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.exceptions import HTTPException
@@ -66,7 +66,8 @@ class FlameAPI:
         :param status_sync: terminal states this node adopts when a partner
             reports them; an empty tuple disables status syncing
         :param plugin_clients: optional dictionary of plugin clients for covering
-            inbound plugin endpoints
+            inbound plugin endpoints; connected ones (not ``None``) also get their
+            token replaced on refresh, so they must provide ``refresh_token(token)``
         """
         app = FastAPI(
             title="FLAME node",
@@ -98,9 +99,9 @@ class FlameAPI:
         self.finishing_call = finishing_call
         self.start_time = time.time()
 
-        if plugin_clients is not None:
-            for name, client in plugin_clients.items():
-                setattr(self, name, client)
+        self.plugin_clients = plugin_clients if plugin_clients is not None else {}
+        for name, client in self.plugin_clients.items():
+            setattr(self, name, client)
 
         def apply_partner_status_to_self(
             partner_status: dict[
@@ -172,6 +173,10 @@ class FlameAPI:
                     self.data_client.refresh_token(new_token)
                 # refresh token in result client
                 self.storage_client.refresh_token(new_token)
+                # refresh token in connected plugin clients
+                for plugin_client in self.plugin_clients.values():
+                    if plugin_client is not None:
+                        plugin_client.refresh_token(new_token)
                 # refresh token in self
                 self.analysis_token = new_token
                 return JSONResponse(content={"message": "Token refreshed successfully"})
@@ -225,7 +230,13 @@ class FlameAPI:
 
         @router.post("/nextflow", response_class=JSONResponse)
         async def receive_nf_run_feedback(request: Request) -> JSONResponse:
-            """
+            """Receive the NextFlow Launcher's callback for a concluded run.
+
+            Hands the run manifest to the NextFlow plugin client, where
+            :meth:`NextFlowAPI.await_termination` picks it up.
+
+            :param request: request whose json body is the run manifest
+            :return: a confirmation payload
             """
             plugins = get_plugins()
             if hasattr(self, plugins["nf"]["client"]) and (getattr(self, plugins["nf"]["client"], None) is not None):
