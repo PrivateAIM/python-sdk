@@ -1161,12 +1161,11 @@ class FlameCoreSDK:
         """
         Retrieve the result files of a concluded Nextflow run from local intermediate data storage.
         :param data_urls: urls of the result files (only the part after the last '/' is used as storage id)
-        :return: the retrieved results, in the order of data_urls
+        :return: the retrieved results as bytes, in the order of data_urls
         """
         results = []
         for url in data_urls:
-            # TODO: fix local data url as local intermediate data storage
-            results.append(self.get_intermediate_data('local', url.rsplit('/', 1)[1]))
+            results.append(self._storage_api.storage_client._get_file(f"/local/{url.rsplit('/', 1)[1]}", raw=True))
             pass
         return results
 

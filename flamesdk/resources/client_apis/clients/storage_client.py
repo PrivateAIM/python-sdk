@@ -321,10 +321,11 @@ class StorageClient:
             urls.append("/local/" + item["url"])
         return urls
 
-    def _get_file(self, url: str) -> Any:
+    def _get_file(self, url: str, raw: bool = False) -> Any:
         """
         Retrieves a file from the specified URL.
         :param url:
+        :param raw: return the file's bytes as they are, instead of unpickling them
         :return:
         """
         i_repeat = 0
@@ -350,7 +351,7 @@ class StorageClient:
                         "Failed to retrieve file from URL", hidden_error_msg=repr(e)
                     )
 
-        return pickle.loads(response.content)
+        return response.content if raw else pickle.loads(response.content)
 
     def get_local_tags(self, filter: Optional[str] = None) -> list[str]:
         """

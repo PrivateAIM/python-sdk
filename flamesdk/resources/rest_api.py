@@ -187,15 +187,14 @@ class FlameAPI:
                 raise HTTPException(status_code=500, detail=str(e))
 
         @router.post("/webhook", response_class=JSONResponse)
-        async def get_message(request: Request) -> None:
+        def get_message(body: dict) -> None:
             """Receive a message the broker delivered to this node.
 
             A message in the ``analysis_finished`` category also triggers this
             node's finishing call.
 
-            :param request: request body
+            :param body: request body
             """
-            body = await request.json()
             message_broker.receive_message(body)
 
             # check message category for finished
